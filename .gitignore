@@ -1,0 +1,19 @@
+# Environment
+.env
+
+# Backups
+backups/*
+!backups/.gitkeep
+*.sql
+*.dump
+*.tar
+*.gz
+
+# Logs
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

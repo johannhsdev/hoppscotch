@@ -1,0 +1,121 @@
+services:
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: hoppscotch_postgres
+    mem_limit: 256m
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      TZ: ${TZ}
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${DB_USER} -d ${DB_NAME}
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+    networks:
+      - backend
+
+
+  migration:
+    image: hoppscotch/hoppscotch:${HOPPSCOTCH_VERSION}
+    container_name: hoppscotch_migration
+    mem_limit: 512m
+    restart: "no"
+
+    env_file:
+      - ${ENV_FILE:-.env}
+
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}?connect_timeout=300
+
+    entrypoint:
+      - /bin/sh
+      - -c
+      - pnpm exec prisma migrate deploy
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    networks:
+      - backend
+
+
+  hoppscotch:
+    image: hoppscotch/hoppscotch:${HOPPSCOTCH_VERSION}
+    container_name: hoppscotch_app
+    mem_limit: 1g
+    restart: unless-stopped
+
+    env_file:
+      - ${ENV_FILE:-.env}
+
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}?connect_timeout=300
+
+    depends_on:
+      migration:
+        condition: service_completed_successfully
+
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - -s
+        - -o
+        - /dev/null
+        - http://localhost:80/backend/health
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 20s
+
+    networks:
+      - backend
+      - edge
+
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: hoppscotch_cloudflared
+    mem_limit: 128m
+    restart: unless-stopped
+
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+
+    depends_on:
+      hoppscotch:
+        condition: service_healthy
+
+    networks:
+      - edge
+
+
+volumes:
+  postgres_data:
+
+
+networks:
+
+  backend:
+    internal: true
+
+  edge:

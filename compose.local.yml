@@ -1,0 +1,108 @@
+name: hoppscotch
+
+services:
+
+  db-init:
+    image: postgres:17-alpine
+
+    env_file:
+      - ${ENV_FILE:-.env}
+
+    volumes:
+      - ./scripts/init-db.sh:/init-db.sh:ro
+
+    entrypoint:
+      - /bin/sh
+      - /init-db.sh
+
+    networks:
+      - local-infra
+
+    profiles:
+      - tools
+
+
+  migration:
+    image: hoppscotch/hoppscotch:${HOPPSCOTCH_VERSION}
+    container_name: local_hoppscotch_migration
+    restart: "no"
+
+    env_file:
+      - ${ENV_FILE:-.env}
+
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}?connect_timeout=300
+
+    entrypoint:
+      - /bin/sh
+      - -c
+      - pnpm exec prisma migrate deploy
+
+    networks:
+      - local-infra
+
+
+  hoppscotch:
+    image: hoppscotch/hoppscotch:${HOPPSCOTCH_VERSION}
+    container_name: local_hoppscotch
+    restart: unless-stopped
+
+    env_file:
+      - ${ENV_FILE:-.env}
+
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}?connect_timeout=300
+
+    ports:
+      - "3080:80"
+
+    depends_on:
+      migration:
+        condition: service_completed_successfully
+
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - -s
+        - -o
+        - /dev/null
+        - http://localhost:80/backend/health
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 20s
+
+    networks:
+      - local-infra
+
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: local_hoppscotch_cloudflared
+    restart: unless-stopped
+
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+
+    environment:
+      TUNNEL_TOKEN: ${LOCAL_CLOUDFLARE_TUNNEL_TOKEN}
+
+    depends_on:
+      hoppscotch:
+        condition: service_healthy
+
+    networks:
+      - local-infra
+
+    profiles:
+      - tunnel
+
+
+networks:
+  local-infra:
+    external: true
+    name: local-infra-dev_default
